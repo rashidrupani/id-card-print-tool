@@ -2,13 +2,14 @@
 
 **Arrange CNIC, Driving Licence, Passport & ID card scans onto a print-ready A4 layout — free, fast, no sign-up.**
 
-[![Live Demo](https://img.shields.io/badge/Live%20Demo-ouchh.com-2563EB?style=flat-square&logo=googlechrome&logoColor=white)](https://ouchh.com)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-ouchh.com-2563EB?style=flat-square&logo=googlechrome&logoColor=white)]([https://ouchh.com](https://idcardprint.ouchh.com/))
 [![PHP](https://img.shields.io/badge/PHP-8.x-777BB4?style=flat-square&logo=php&logoColor=white)](https://php.net)
 [![License](https://img.shields.io/badge/License-MIT-22C55E?style=flat-square)](LICENSE)
 [![Developer](https://img.shields.io/badge/Dev-Rashid%20Rupani-0EA5E9?style=flat-square)](https://github.com/rashidrupani)
 
 ---
 
+Live Demo: https://idcardprint.ouchh.com/
 ## What It Does
 
 Upload a PDF or image of any identity card and instantly generate a **print-ready A4 layout** with front and back sides arranged together. Perfect for photocopying, filing, or digital archiving.
