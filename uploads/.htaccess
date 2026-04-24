@@ -1,0 +1,12 @@
+# Block ALL script execution in uploads directory
+Options -ExecCGI -Indexes
+php_flag engine off
+AddType text/plain .php .php3 .php4 .php5 .php7 .phtml .phar .pl .py .sh .cgi
+
+<FilesMatch ".*">
+    SetHandler default-handler
+</FilesMatch>
+
+# Deny direct web access to all uploaded files
+Order allow,deny
+Deny from all
