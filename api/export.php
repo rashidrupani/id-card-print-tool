@@ -256,30 +256,18 @@ function stack_pages($p1, $p2) {
 }
 
 function output_duplex_pdf($p1, $p2, int $dpi, string $filename): void {
+    // Build the whole PDF first so a failure returns a clean JSON error
+    // instead of a half-sent, corrupt download.
+    $pdf = build_pdf_from_jpegs([
+        composite_to_pdf_jpeg($p1),
+        composite_to_pdf_jpeg($p2),
+    ], $dpi);
+
     header('Content-Type: application/pdf');
     header('Content-Disposition: attachment; filename="'.$filename.'_duplex.pdf"');
     header('Cache-Control: no-cache, no-store, must-revalidate');
-
-    if (IMG_BACKEND === 'imagick') {
-        // Combine into multi-page PDF
-        $pdf = new Imagick();
-        $p1->setImageFormat('pdf');
-        $p1->setImageResolution($dpi, $dpi);
-        $p2->setImageFormat('pdf');
-        $p2->setImageResolution($dpi, $dpi);
-        $pdf->addImage($p1);
-        $pdf->addImage($p2);
-        $pdf->setImageFormat('pdf');
-        echo $pdf->getImagesBlob();
-        $pdf->clear();
-        return;
-    }
-
-    // GD fallback: two-page PDF using two PNG embeds
-    ob_start(); imagepng($p1); $png1 = ob_get_clean();
-    ob_start(); imagepng($p2); $png2 = ob_get_clean();
-    echo build_two_page_pdf($png1, imagesx($p1), imagesy($p1),
-                             $png2, imagesx($p2), imagesy($p2), $dpi);
+    header('Content-Length: ' . strlen($pdf));
+    echo $pdf;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -436,19 +424,15 @@ function output_composite($composite, string $format, string $quality, int $dpi,
 }
 
 function output_as_pdf($composite, string $filename, int $dpi): void {
+    // Same PDF writer for Imagick and GD, so output no longer depends on the
+    // Imagick PDF coder / Ghostscript policy (a common cause of black pages).
+    $pdf = build_pdf_from_jpegs([composite_to_pdf_jpeg($composite)], $dpi);
+
     header('Content-Type: application/pdf');
     header('Content-Disposition: attachment; filename="'.$filename.'.pdf"');
     header('Cache-Control: no-cache, no-store, must-revalidate');
-
-    if (IMG_BACKEND === 'imagick') {
-        $composite->setImageFormat('pdf');
-        $composite->setImageResolution($dpi, $dpi);
-        $composite->setImagePage((int)round(A4_WIDTH_MM*$dpi/25.4),(int)round(A4_HEIGHT_MM*$dpi/25.4),0,0);
-        echo $composite->getImageBlob();
-        return;
-    }
-    ob_start(); imagepng($composite); $png = ob_get_clean();
-    echo build_simple_pdf($png, imagesx($composite), imagesy($composite), $dpi);
+    header('Content-Length: ' . strlen($pdf));
+    echo $pdf;
 }
 
 function output_as_png($composite, string $filename): void {
@@ -480,58 +464,120 @@ function free_composite($c): void {
     elseif (is_resource($c) || (is_object($c) && get_class($c) === 'GdImage')) { imagedestroy($c); }
 }
 
-// ── Simple single-page PDF (GD fallback) ─────────────────────────────────
-function build_simple_pdf(string $png, int $iw, int $ih, int $dpi): string {
-    $pw = 595; $ph = 842;
-    $wpx = round($iw*72/$dpi); $hpx = round($ih*72/$dpi);
-    if ($wpx>$pw||$hpx>$ph) { $s=min($pw/$wpx,$ph/$hpx); $wpx=round($wpx*$s); $hpx=round($hpx*$s); }
-    $x=round(($pw-$wpx)/2); $y=round(($ph-$hpx)/2);
-    $pl=strlen($png);
-    $o=[]; $o[1]="1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n";
-    $o[2]="2 0 obj\n<</Type/Pages/Kids[3 0 R]/Count 1>>\nendobj\n";
-    $o[3]="3 0 obj\n<</Type/Page/Parent 2 0 R/MediaBox[0 0 $pw $ph]/Contents 4 0 R/Resources<</XObject<</I 5 0 R>>>>>>\nendobj\n";
-    $s="q\n$wpx 0 0 $hpx $x $y cm\n/I Do\nQ\n";
-    $o[4]="4 0 obj\n<</Length ".strlen($s).">>\nstream\n".$s."\nendstream\nendobj\n";
-    $o[5]="5 0 obj\n<</Type/XObject/Subtype/Image/Width $iw/Height $ih/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/FlateDecode/Length $pl>>\nstream\n".$png."\nendstream\nendobj\n";
-    $pdf="%PDF-1.4\n"; $off=[];
-    foreach($o as $n=>$obj){$off[$n]=strlen($pdf);$pdf.=$obj;}
-    $xo=strlen($pdf); $cnt=count($o)+1;
-    $pdf.="xref\n0 $cnt\n0000000000 65535 f \n";
-    foreach($off as $v){$pdf.=str_pad($v,10,'0',STR_PAD_LEFT)." 00000 n \n";}
-    $pdf.="trailer\n<</Size $cnt/Root 1 0 R>>\nstartxref\n$xo\n%%EOF\n";
-    return $pdf;
+// ── PDF building ─────────────────────────────────────────────────────────
+//
+// Both backends go through the same two helpers below.
+//
+// Why not Imagick's own PDF writer / the old hand-made PNG embed?
+//  - The old GD path put a complete PNG *file* into a PDF stream declared as
+//    raw Flate pixel data. Viewers can't decode that, so the page showed black.
+//  - Imagick's PDF coder can render black when the image still has an alpha
+//    channel, is not plain RGB, or Ghostscript/ImageMagick policy interferes.
+// Here every page is first flattened onto white, forced to opaque 8-bit RGB,
+// encoded as JPEG, and wrapped in a minimal, valid PDF (DCTDecode).
+
+/**
+ * Flatten a composite (Imagick or GD) onto white and encode it as an
+ * opaque 8-bit RGB JPEG ready to embed in a PDF.
+ *
+ * @return array{data:string,w:int,h:int}
+ */
+function composite_to_pdf_jpeg($composite, int $quality = 95): array {
+    if (IMG_BACKEND === 'imagick' && $composite instanceof Imagick) {
+        $img = clone $composite;
+        $img->setImageBackgroundColor(new ImagickPixel('white'));
+        // Flatten drops the alpha channel by compositing over the background
+        $flat = $img->mergeImageLayers(Imagick::LAYERMETHOD_FLATTEN);
+        $img->clear();
+
+        // Force 3-channel RGB so it matches /DeviceRGB in the PDF
+        $flat->setImageType(Imagick::IMGTYPE_TRUECOLOR);
+        try { $flat->transformImageColorspace(Imagick::COLORSPACE_SRGB); } catch (Throwable $e) { /* older Imagick */ }
+
+        $flat->setImageFormat('jpeg');
+        $flat->setImageCompression(Imagick::COMPRESSION_JPEG);
+        $flat->setImageCompressionQuality($quality);
+        $flat->setSamplingFactors(['1x1', '1x1', '1x1']); // no chroma subsampling: crisp text
+        $flat->stripImage();
+
+        $w    = $flat->getImageWidth();
+        $h    = $flat->getImageHeight();
+        $data = $flat->getImageBlob();
+        $flat->clear();
+        return ['data' => $data, 'w' => $w, 'h' => $h];
+    }
+
+    // GD: canvases are truecolor and white-filled, so alpha is already blended.
+    $w = imagesx($composite);
+    $h = imagesy($composite);
+    ob_start();
+    imagejpeg($composite, null, $quality);
+    $data = (string)ob_get_clean();
+    return ['data' => $data, 'w' => $w, 'h' => $h];
 }
 
-// ── Two-page PDF (GD duplex fallback) ────────────────────────────────────
-function build_two_page_pdf(string $png1, int $w1, int $h1,
-                             string $png2, int $w2, int $h2, int $dpi): string
-{
-    $pw=595; $ph=842;
-    $scale_page = function($iw,$ih,$pw,$ph,$dpi) {
-        $wpx=round($iw*72/$dpi); $hpx=round($ih*72/$dpi);
-        if($wpx>$pw||$hpx>$ph){$s=min($pw/$wpx,$ph/$hpx);$wpx=round($wpx*$s);$hpx=round($hpx*$s);}
-        return [round(($pw-$wpx)/2),round(($ph-$hpx)/2),$wpx,$hpx];
-    };
-    [$x1,$y1,$wp1,$hp1] = $scale_page($w1,$h1,$pw,$ph,$dpi);
-    [$x2,$y2,$wp2,$hp2] = $scale_page($w2,$h2,$pw,$ph,$dpi);
-    $l1=strlen($png1); $l2=strlen($png2);
-    $o=[];
-    $o[1]="1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n";
-    $o[2]="2 0 obj\n<</Type/Pages/Kids[3 0 R 6 0 R]/Count 2>>\nendobj\n";
-    $o[3]="3 0 obj\n<</Type/Page/Parent 2 0 R/MediaBox[0 0 $pw $ph]/Contents 4 0 R/Resources<</XObject<</I1 5 0 R>>>>>>\nendobj\n";
-    $s1="q\n$wp1 0 0 $hp1 $x1 $y1 cm\n/I1 Do\nQ\n";
-    $o[4]="4 0 obj\n<</Length ".strlen($s1).">>\nstream\n".$s1."\nendstream\nendobj\n";
-    $o[5]="5 0 obj\n<</Type/XObject/Subtype/Image/Width $w1/Height $h1/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/FlateDecode/Length $l1>>\nstream\n".$png1."\nendstream\nendobj\n";
-    $o[6]="6 0 obj\n<</Type/Page/Parent 2 0 R/MediaBox[0 0 $pw $ph]/Contents 7 0 R/Resources<</XObject<</I2 8 0 R>>>>>>\nendobj\n";
-    $s2="q\n$wp2 0 0 $hp2 $x2 $y2 cm\n/I2 Do\nQ\n";
-    $o[7]="7 0 obj\n<</Length ".strlen($s2).">>\nstream\n".$s2."\nendstream\nendobj\n";
-    $o[8]="8 0 obj\n<</Type/XObject/Subtype/Image/Width $w2/Height $h2/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/FlateDecode/Length $l2>>\nstream\n".$png2."\nendstream\nendobj\n";
-    $pdf="%PDF-1.4\n"; $off=[];
-    foreach($o as $n=>$obj){$off[$n]=strlen($pdf);$pdf.=$obj;}
-    $xo=strlen($pdf); $cnt=count($o)+1;
-    $pdf.="xref\n0 $cnt\n0000000000 65535 f \n";
-    foreach($off as $v){$pdf.=str_pad($v,10,'0',STR_PAD_LEFT)." 00000 n \n";}
-    $pdf.="trailer\n<</Size $cnt/Root 1 0 R>>\nstartxref\n$xo\n%%EOF\n";
+/**
+ * Build a PDF (A4 pages) from one or more JPEG-encoded page images.
+ * Each image is centred on its page and scaled down only if it doesn't fit.
+ *
+ * @param array<int,array{data:string,w:int,h:int}> $pages
+ */
+function build_pdf_from_jpegs(array $pages, int $dpi): string {
+    if (!$pages) throw new RuntimeException('No pages to write.');
+    foreach ($pages as $p) {
+        if ($p['data'] === '' || $p['w'] < 1 || $p['h'] < 1) {
+            throw new RuntimeException('Failed to encode page image.');
+        }
+    }
+
+    $pw = 595; $ph = 842;                   // A4 in PDF points
+    $n  = count($pages);
+    $f  = fn(float $v): string => number_format($v, 2, '.', '');   // locale-proof numbers
+
+    $objs = [];                             // object id => full object body
+    $kids = [];
+    foreach ($pages as $i => $p) {
+        $pageId = 3 + $i * 3;
+        $contId = $pageId + 1;
+        $imgId  = $pageId + 2;
+        $kids[] = "$pageId 0 R";
+
+        $wpt = $p['w'] * 72 / $dpi;
+        $hpt = $p['h'] * 72 / $dpi;
+        if ($wpt > $pw || $hpt > $ph) {
+            $s = min($pw / $wpt, $ph / $hpt);
+            $wpt *= $s; $hpt *= $s;
+        }
+        $x = ($pw - $wpt) / 2;
+        $y = ($ph - $hpt) / 2;
+
+        $content = "q\n{$f($wpt)} 0 0 {$f($hpt)} {$f($x)} {$f($y)} cm\n/Im0 Do\nQ\n";
+
+        $objs[$pageId] = "<</Type/Page/Parent 2 0 R/MediaBox[0 0 $pw $ph]"
+                       . "/Contents $contId 0 R/Resources<</XObject<</Im0 $imgId 0 R>>>>>>";
+        $objs[$contId] = "<</Length " . strlen($content) . ">>\nstream\n" . $content . "endstream";
+        $objs[$imgId]  = "<</Type/XObject/Subtype/Image/Width {$p['w']}/Height {$p['h']}"
+                       . "/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode"
+                       . "/Length " . strlen($p['data']) . ">>\nstream\n" . $p['data'] . "\nendstream";
+    }
+    $objs[1] = "<</Type/Catalog/Pages 2 0 R>>";
+    $objs[2] = "<</Type/Pages/Kids[" . implode(' ', $kids) . "]/Count $n>>";
+    ksort($objs);
+
+    $pdf     = "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n";
+    $offsets = [];
+    foreach ($objs as $id => $body) {
+        $offsets[$id] = strlen($pdf);
+        $pdf .= "$id 0 obj\n$body\nendobj\n";
+    }
+
+    $xref = strlen($pdf);
+    $size = count($objs) + 1;
+    $pdf .= "xref\n0 $size\n0000000000 65535 f \n";
+    foreach ($offsets as $off) {
+        $pdf .= str_pad((string)$off, 10, '0', STR_PAD_LEFT) . " 00000 n \n";
+    }
+    $pdf .= "trailer\n<</Size $size/Root 1 0 R>>\nstartxref\n$xref\n%%EOF\n";
     return $pdf;
 }
 

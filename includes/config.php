@@ -40,8 +40,16 @@ define('A4_WIDTH_MM',  210);
 define('A4_HEIGHT_MM', 297);
 define('A4_MARGIN_MM', 10);
 
-// ─── Temp File TTL ─────────────────────────────────────────────────────────
-define('TEMP_FILE_TTL_SECONDS', 3600); // 1 hour
+// ─── Scheduled Daily Cleanup ───────────────────────────────────────────────
+// Temp files in uploads/ and processed/ are NOT deleted after export any more.
+// They are removed once a day at CLEANUP_TIME (24h "HH:MM", in CLEANUP_TIMEZONE).
+define('CLEANUP_TIME',     '03:00');
+define('CLEANUP_TIMEZONE', 'Asia/Karachi');   // any PHP timezone, e.g. 'UTC', 'Asia/Dubai'
+// Safety margin: files newer than this are kept even at cleanup time, so a
+// session in progress at the scheduled minute is not cut off.
+define('CLEANUP_MIN_AGE_SECONDS', 600);       // 10 minutes
+// Remembers when the last cleanup ran (dot-file, blocked from the web by .htaccess)
+define('CLEANUP_MARKER_FILE', PROCESSED_DIR . '.last_cleanup');
 
 // ─── Security ──────────────────────────────────────────────────────────────
 define('MAX_DIMENSION_PX', 8000); // prevent decompression bomb

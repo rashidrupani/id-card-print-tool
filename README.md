@@ -34,7 +34,7 @@ Upload a PDF or image of any identity card and instantly generate a **print-read
 | **Two spacing controls** | Row gap + front-to-back inner gap |
 | **Export formats** | PDF (A4) · PNG (HD) · JPG |
 | **Quality settings** | 72 / 150 / 300 DPI |
-| **Privacy first** | Files auto-deleted after export and on tab close |
+| **Privacy first** | Temp files auto-deleted once a day at a scheduled time |
 | **No database** | Zero server-side storage |
 | **Shared hosting** | Runs on any standard PHP host |
 
@@ -107,7 +107,8 @@ id-card-print-tool/
 - PHP injection scan in uploaded files
 - Randomised storage filenames
 - Direct access to uploads/ blocked via `.htaccess`
-- Files deleted on export, restart, tab close, and 1-hour TTL
+- Temp files are deleted once a day at `CLEANUP_TIME` (default 03:00, `Asia/Karachi`) – see *Scheduled cleanup* below
+- Files are also deleted when you click "Clear & Delete Files" or "Start Over"
 
 ---
 
@@ -128,3 +129,26 @@ id-card-print-tool/
 MIT — free to use, modify, and distribute. Attribution appreciated.
 
 *Built with love by [Rashid Rupani](https://ouchh.com) · [Ouchh.com Studio](https://ouchh.com)*
+
+## Scheduled cleanup
+
+Exports no longer delete files. Everything in `uploads/` and `processed/` is removed once a day.
+
+Configure in `includes/config.php`:
+
+```php
+define('CLEANUP_TIME',     '03:00');        // 24h HH:MM
+define('CLEANUP_TIMEZONE', 'Asia/Karachi'); // any PHP timezone
+define('CLEANUP_MIN_AGE_SECONDS', 600);     // files newer than this are kept
+```
+
+It runs two ways (safe to use both, it never runs twice a day):
+
+1. **Automatic fallback** – the first page load after `CLEANUP_TIME` triggers it. No setup needed.
+2. **Cron (exact time, recommended)** – in cPanel → Cron Jobs:
+
+```
+0 * * * *  /usr/local/bin/php /home/USER/public_html/cron/cleanup.php
+```
+
+Run `php cron/cleanup.php --force` to clean immediately.

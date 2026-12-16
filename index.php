@@ -4,8 +4,8 @@ if (!isset($_SESSION['uploaded_files']))  $_SESSION['uploaded_files']  = [];
 if (!isset($_SESSION['processed_files'])) $_SESSION['processed_files'] = [];
 require_once 'includes/config.php';
 require_once 'includes/cleanup.php';
-cleanup_old_files(UPLOAD_DIR,    3600);
-cleanup_old_files(PROCESSED_DIR, 3600);
+// Daily cleanup (at CLEANUP_TIME). Fallback for hosts without cron – see cron/cleanup.php
+run_scheduled_cleanup();
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -41,7 +41,7 @@ cleanup_old_files(PROCESSED_DIR, 3600);
             <span>✅ Duplex / double-sided print</span>
             <span>✅ Export PDF · PNG · JPG</span>
             <span>✅ Free, no registration</span>
-            <span>✅ Files auto-deleted after use</span>
+            <span>✅ Files auto-deleted daily at <?= htmlspecialchars(CLEANUP_TIME) ?></span>
         </div>
     </div>
 </section>
@@ -67,7 +67,7 @@ cleanup_old_files(PROCESSED_DIR, 3600);
                 <li>📄 <strong>PDF</strong> — 2-page PDF: page 1 treated as front, page 2 as back automatically</li>
                 <li>🖼️ <strong>Images</strong> — select front image first, back image second</li>
                 <li>🪪 Works with CNIC, driving licence, NTN card, student ID, passport receipt &amp; more</li>
-                <li>🔒 All files are deleted from the server immediately after export</li>
+                <li>🔒 Temporary files are deleted from the server automatically every day at <?= htmlspecialchars(CLEANUP_TIME) ?></li>
             </ul>
 
             <div id="fileQueue" class="file-queue"></div>
@@ -302,7 +302,7 @@ cleanup_old_files(PROCESSED_DIR, 3600);
                 <svg width="22" height="22" viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#2563EB"/><rect x="4" y="9" width="11" height="7" rx="1.5" fill="white" opacity=".9"/><rect x="17" y="9" width="11" height="7" rx="1.5" fill="white" opacity=".55"/><rect x="4" y="19" width="24" height="1.5" rx=".75" fill="white" opacity=".35"/><rect x="4" y="22" width="16" height="1.5" rx=".75" fill="white" opacity=".35"/></svg>
                 <span>ID Card Print Tool</span>
             </div>
-            <p class="footer-copy">Free to use. No sign-up. Files deleted after processing.</p>
+            <p class="footer-copy">Free to use. No sign-up. Temporary files are cleared daily.</p>
         </div>
         <div class="footer-right">
             <p class="footer-dev">Developed by <a href="https://ouchh.com" target="_blank" rel="noopener noreferrer">Rashid Rupani</a> · <a href="https://ouchh.com" target="_blank" rel="noopener noreferrer">Ouchh.com Studio</a></p>

@@ -83,10 +83,9 @@ document.addEventListener('DOMContentLoaded', () => {
     bindConfig();
     bindExport();
     checkServer();
-    // Delete server files when user closes/leaves the tab
-    window.addEventListener('beforeunload', () => {
-        clearServerFiles();
-    });
+    // NOTE: files are no longer deleted on tab close / export / print.
+    // The server removes them once a day (see CLEANUP_TIME in includes/config.php).
+    // Manual deletion is still available via "Clear & Delete Files" and "Start Over".
 });
 
 /* ═══ SERVER CHECK ════════════════════════════════════════════ */
@@ -105,7 +104,7 @@ function showBanner(msg) {
     if (dom.serverBanner) { dom.serverBanner.style.display = 'block'; dom.serverMsg.textContent = msg; }
 }
 
-/* ═══ SERVER CLEAR (fire-and-forget) ═════════════════════════ */
+/* ═══ SERVER CLEAR (manual only: Clear button / Start Over) ══ */
 function clearServerFiles() {
     // Use sendBeacon so it fires even on page close
     if (navigator.sendBeacon) {
@@ -519,11 +518,8 @@ async function doExport(fmt) {
         URL.revokeObjectURL(url);
 
         dom.doneMsg.hidden = false;
-        dom.doneMsg.textContent = '✅ '+fmt.toUpperCase()+' exported! Files will be deleted from server. Click "Start Over" to process another document.';
+        dom.doneMsg.textContent = '✅ '+fmt.toUpperCase()+' exported! You can export again in another format, or click "Start Over" to process another document.';
         showToast('✓ '+fmt.toUpperCase()+' downloaded!', 'success');
-
-        // Auto-clear server files after successful export
-        clearServerFiles();
 
     } catch(err) {
         showToast('Export failed: '+err.message, 'error');
@@ -559,7 +555,6 @@ img{width:210mm;display:block;}
 
     dom.doneMsg.hidden = false;
     dom.doneMsg.textContent = '✅ Print dialog opened! Click "Start Over" to process another document.';
-    clearServerFiles();
 }
 
 function doRestart() {
