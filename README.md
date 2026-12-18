@@ -152,3 +152,7 @@ It runs two ways (safe to use both, it never runs twice a day):
 ```
 
 Run `php cron/cleanup.php --force` to clean immediately.
+
+## PDF uploads
+
+PDFs are rendered to images **in the browser** (bundled pdf.js in `assets/vendor/pdfjs/`), so the server does **not** need Imagick or GhostScript. Page 1 = front, page 2 = back.

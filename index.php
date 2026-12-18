@@ -337,6 +337,7 @@ const APP_CONFIG = {
     clearEndpoint:   'api/clear.php',
 };
 </script>
+<script src="assets/vendor/pdfjs/pdf.min.js"></script>
 <script src="assets/js/app.js"></script>
 </body>
 </html>

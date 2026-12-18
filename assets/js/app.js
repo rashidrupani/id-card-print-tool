@@ -175,10 +175,22 @@ async function doUpload() {
     dom.uploadProgress.hidden = false;
     setProgress(10, 'Uploading…');
 
-    const fd = new FormData();
-    state.queuedFiles.forEach(f => fd.append('files[]', f));
-
     try {
+        // PDFs are rendered to images in the browser (no Imagick/GhostScript needed on the server)
+        const toSend = [];
+        for (const f of state.queuedFiles) {
+            if (f.name.toLowerCase().endsWith('.pdf')) {
+                setProgress(5, 'Reading PDF…');
+                toSend.push(...await pdfToImageFiles(f));
+            } else {
+                toSend.push(f);
+            }
+        }
+        setProgress(10, 'Uploading…');
+
+        const fd = new FormData();
+        toSend.forEach(f => fd.append('files[]', f));
+
         const resp = await fetch(APP_CONFIG.uploadEndpoint, { method:'POST', body:fd });
         const data = await resp.json().catch(() => ({ success:false, error:'Server error '+resp.status }));
         setProgress(100, 'Done');
@@ -196,6 +208,48 @@ async function doUpload() {
         dom.uploadBtn.disabled = false;
         showToast('Upload failed: '+err.message, 'error');
     }
+}
+
+/**
+ * Render the first two pages of a PDF (front, back) to JPEG files in the browser
+ * using the bundled pdf.js. Returns File objects named <name>_front.jpg / _back.jpg.
+ */
+async function pdfToImageFiles(file) {
+    if (typeof pdfjsLib === 'undefined') {
+        throw new Error('PDF reader failed to load. Refresh the page and try again.');
+    }
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'assets/vendor/pdfjs/pdf.worker.min.js';
+
+    const TARGET_DPI = 300, MAX_SIDE_PX = 4200, MAX_PAGES = 2;
+    const base = file.name.replace(/\.pdf$/i, '').replace(/[^\w.-]+/g, '_') || 'document';
+    const pdf  = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+    const out  = [];
+
+    try {
+        const n = Math.min(pdf.numPages, MAX_PAGES);
+        for (let i = 1; i <= n; i++) {
+            const page = await pdf.getPage(i);
+            const base1 = page.getViewport({ scale: 1 });
+            const scale = Math.min(TARGET_DPI / 72, MAX_SIDE_PX / Math.max(base1.width, base1.height));
+            const vp = page.getViewport({ scale });
+
+            const canvas = document.createElement('canvas');
+            canvas.width  = Math.round(vp.width);
+            canvas.height = Math.round(vp.height);
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#fff';                       // PDFs are transparent by default
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            await page.render({ canvasContext: ctx, viewport: vp }).promise;
+
+            const blob = await new Promise(res => canvas.toBlob(res, 'image/jpeg', 0.95));
+            canvas.width = canvas.height = 0;             // free memory
+            if (!blob) throw new Error('Could not render page '+i+' of "'+file.name+'"');
+            out.push(new File([blob], base + (i === 1 ? '_front.jpg' : '_back.jpg'), { type: 'image/jpeg' }));
+        }
+    } finally {
+        pdf.destroy();
+    }
+    return out;
 }
 
 function setProgress(pct, txt) {
